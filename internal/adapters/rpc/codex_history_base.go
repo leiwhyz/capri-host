@@ -43,7 +43,7 @@ func codexHeader(thread object) (rolloutHeader, error) {
 	return header, nil
 }
 
-func (base *historyBase) prefix(ctx context.Context, home string, depth int) ([]object, error) {
+func (base *historyBase) prefix(ctx context.Context, home, owner string, depth int) ([]object, error) {
 	if base == nil || base.End == 0 {
 		return nil, nil
 	}
@@ -59,7 +59,13 @@ func (base *historyBase) prefix(ctx context.Context, home string, depth int) ([]
 	if base.RolloutID != "" && base.RolloutID != base.ThreadID {
 		suffix += "_" + base.RolloutID
 	}
-	var path string
+	// After repeated rewinds Codex can put the previous rollout ID in
+	// thread_id. Only try that spelling within the current logical thread,
+	// and prefer an exact parent (including an archived one) for forks.
+	var rewindSuffix, rewindPath, path string
+	if base.RolloutID == "" && base.ThreadID != owner {
+		rewindSuffix = "-" + owner + "_" + base.ThreadID + ".jsonl"
+	}
 	for _, folder := range []string{"sessions", "archived_sessions"} {
 		err := fs.WalkDir(root.FS(), folder, func(name string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -68,9 +74,16 @@ func (base *historyBase) prefix(ctx context.Context, home string, depth int) ([]
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "rollout-") && strings.HasSuffix(strings.TrimSuffix(entry.Name(), ".zst"), suffix+".jsonl") {
+			if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "rollout-") {
+				return nil
+			}
+			file := strings.TrimSuffix(entry.Name(), ".zst")
+			if strings.HasSuffix(file, suffix+".jsonl") {
 				path = filepath.Join(home, filepath.FromSlash(strings.TrimSuffix(name, ".zst")))
 				return fs.SkipAll
+			}
+			if rewindSuffix != "" && rewindPath == "" && strings.HasSuffix(file, rewindSuffix) {
+				rewindPath = filepath.Join(home, filepath.FromSlash(strings.TrimSuffix(name, ".zst")))
 			}
 			return nil
 		})
@@ -81,13 +94,17 @@ func (base *historyBase) prefix(ctx context.Context, home string, depth int) ([]
 			break
 		}
 	}
-	thread := object{"archiveHome": home, "path": path, "id": base.ThreadID, "historyBase": true, "rolloutID": base.RolloutID, "endOffset": base.End}
+	id, rollout := base.ThreadID, base.RolloutID
+	if path == "" && rewindPath != "" {
+		path, id, rollout = rewindPath, owner, base.ThreadID
+	}
+	thread := object{"archiveHome": home, "path": path, "id": id, "historyBase": true, "rolloutID": rollout, "endOffset": base.End}
 	header, err := codexHeader(thread)
 	if err != nil {
 		return nil, err
 	}
 	thread["cwd"] = header.Payload.Cwd
-	inherited, err := header.Payload.Base.prefix(ctx, home, depth+1)
+	inherited, err := header.Payload.Base.prefix(ctx, home, id, depth+1)
 	if err != nil {
 		return nil, err
 	}

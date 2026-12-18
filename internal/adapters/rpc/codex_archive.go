@@ -219,7 +219,7 @@ func (driver *Driver) replayCodex(ctx context.Context, home string, replay *arch
 	if errors.Is(headerErr, protocol.ErrConflict) || headerErr == nil && !branchDirectory(header.Payload.Cwd, t.cwd) {
 		return protocol.ErrConflict
 	}
-	inherited, err := header.Payload.Base.prefix(ctx, home, 0)
+	inherited, err := header.Payload.Base.prefix(ctx, home, t.id, 0)
 	if err != nil {
 		return err
 	}
